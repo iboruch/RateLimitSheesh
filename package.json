@@ -1,0 +1,42 @@
+{
+  "name": "ratelimit-sheesh",
+  "version": "0.1.0",
+  "description": "A dependency-free Node.js rate limiter with a portable core and Express middleware.",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "require": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "examples",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/rate-limit.test.js"
+  },
+  "keywords": [
+    "rate-limit",
+    "rate-limiter",
+    "express",
+    "middleware",
+    "throttle"
+  ],
+  "author": "iboruch",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iboruch/RateLimitSheesh.git"
+  },
+  "bugs": {
+    "url": "https://github.com/iboruch/RateLimitSheesh/issues"
+  },
+  "homepage": "https://github.com/iboruch/RateLimitSheesh#readme",
+  "engines": {
+    "node": ">=18"
+  }
+}
