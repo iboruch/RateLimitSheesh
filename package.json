@@ -1,5 +1,5 @@
 {
-  "name": "ratelimit-sheesh",
+  "name": "portable-rate-limit",
   "version": "0.1.0",
   "description": "A dependency-free Node.js rate limiter with a portable core and Express middleware.",
   "main": "src/index.js",
@@ -17,6 +17,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "pretest": "node -e \"const major = Number(process.versions.node.split('.')[0]); if (major < 18) { console.error('portable-rate-limit tests require Node.js 18 or newer'); process.exit(1); }\"",
     "test": "node test/rate-limit.test.js"
   },
   "keywords": [
@@ -30,12 +31,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/iboruch/RateLimitSheesh.git"
+    "url": "git+https://github.com/iboruch/portable-rate-limit.git"
   },
   "bugs": {
-    "url": "https://github.com/iboruch/RateLimitSheesh/issues"
+    "url": "https://github.com/iboruch/portable-rate-limit/issues"
   },
-  "homepage": "https://github.com/iboruch/RateLimitSheesh#readme",
+  "homepage": "https://github.com/iboruch/portable-rate-limit#readme",
   "engines": {
     "node": ">=18"
   }

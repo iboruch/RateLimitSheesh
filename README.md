@@ -1,11 +1,10 @@
 # portable-rate-limit
 
-A dependency-free Node.js rate limiter you can add to almost any project. It includes:
+[![CI](https://github.com/iboruch/portable-rate-limit/actions/workflows/ci.yml/badge.svg)](https://github.com/iboruch/portable-rate-limit/actions/workflows/ci.yml)
+[![npm version](https://img.shields.io/npm/v/portable-rate-limit.svg)](https://www.npmjs.com/package/portable-rate-limit)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-- a portable `check()` API for any Node.js source code
-- Express-style middleware
-- an in-memory token bucket store
-- a small store interface so you can add Redis, database, or shared cache storage later
+A small Node.js token-bucket rate limiter with a portable core, Express middleware, TypeScript types, an in-memory store, and an atomic Redis store for multi-instance deployments.
 
 ## Install
 
@@ -13,13 +12,13 @@ A dependency-free Node.js rate limiter you can add to almost any project. It inc
 npm install portable-rate-limit
 ```
 
-For local testing before publishing:
+For Redis-backed rate limiting, install a Redis client in your application:
 
 ```bash
-npm install ../path/to/portable-rate-limit
+npm install redis
 ```
 
-## Use in any Node.js code
+## Quick Start
 
 ```js
 const { createRateLimiter } = require('portable-rate-limit');
@@ -40,7 +39,7 @@ async function handleLogin(userId) {
 }
 ```
 
-## Use with Express
+## Express
 
 ```js
 const express = require('express');
@@ -66,22 +65,76 @@ When a request is blocked, the middleware returns HTTP `429` and sets:
 - `X-RateLimit-Reset`
 - `Retry-After`
 
+## Redis Store
+
+Use `RedisStore` when you run more than one Node.js process, more than one server, containers with horizontal scaling, or serverless functions sharing the same quota.
+
+```js
+const express = require('express');
+const { createClient } = require('redis');
+const { RedisStore, expressRateLimit } = require('portable-rate-limit');
+
+async function main() {
+  const redis = createClient({
+    url: process.env.REDIS_URL || 'redis://localhost:6379'
+  });
+
+  await redis.connect();
+
+  const app = express();
+
+  app.use(expressRateLimit({
+    limit: 100,
+    windowMs: 15 * 60 * 1000,
+    store: new RedisStore({ client: redis }),
+    keyGenerator: ({ req }) => req.ip
+  }));
+
+  app.listen(3000);
+}
+
+main().catch(console.error);
+```
+
+`RedisStore` uses a Lua `EVAL` script for token consumption. That keeps the read, refill, decrement, write, and TTL update atomic, so concurrent requests from different app instances do not overwrite each other.
+
+The store supports the common command shapes used by `redis` and `ioredis`:
+
+- `client.eval(script, { keys, arguments })`
+- `client.eval(script, numKeys, ...keys, ...args)`
+
+## Architecture
+
+The public API has three layers:
+
+- `createRateLimiter()` is the portable core. It accepts plain inputs such as `{ key }` or framework objects such as `{ req, res }`.
+- `expressRateLimit()` adapts the core to Express-style middleware and response headers.
+- Stores isolate persistence. `MemoryStore` is local to one process. `RedisStore` is shared and atomic. Custom stores can implement `get/set`, or `consume()` for atomic backends.
+
+The algorithm is a token bucket:
+
+- `limit` is the bucket size.
+- `windowMs` is the time needed to fully refill the bucket.
+- each request consumes `cost`, defaulting to `1`.
+- blocked requests return `retryAfterMs` and `resetAt`.
+
 ## Options
 
 ```js
 createRateLimiter({
-  limit: 60,                    // max tokens in the bucket
-  windowMs: 60_000,             // time to fully refill the bucket
+  limit: 60,
+  windowMs: 60_000,
   keyGenerator: ({ req, key }) => key || req.ip,
   skip: ({ req }) => false,
   onLimit: (input, result) => {},
-  store: customStore
+  store: customStore,
+  now: Date.now
 });
 ```
 
-The default store is in memory. That is fine for one Node.js process. For multiple servers or serverless deployments, provide a shared store backed by Redis or a database.
+## Custom Store Interface
 
-## Custom store interface
+Simple stores can implement `get` and `set`:
 
 ```js
 const store = {
@@ -95,35 +148,71 @@ const store = {
 };
 ```
 
+Distributed stores should implement `consume()` so the update is atomic:
+
+```js
+const store = {
+  async consume(key, { cost, limit, windowMs, now }) {
+    return {
+      allowed: true,
+      tokens: 59,
+      remaining: 59,
+      resetAt: new Date(now + 1000),
+      retryAfterMs: 0
+    };
+  }
+};
+```
+
+## Production Notes
+
+- Use `MemoryStore` only for one process. It does not share state across workers, pods, containers, or serverless instances.
+- Use `RedisStore` for distributed rate limiting. Keep Redis close to the app region to avoid adding latency to every request.
+- Choose stable keys. For auth endpoints, prefer user ID, account ID, API key, or a normalized IP fallback.
+- If your app is behind a proxy, configure Express `trust proxy` before using `req.ip`.
+- Use route-specific limiters for sensitive flows such as login, password reset, checkout, webhooks, or expensive API endpoints.
+- Use `cost` for endpoints with different weights, for example bulk operations or AI/API calls.
+- Decide fail-open vs fail-closed behavior at the app boundary if Redis is unavailable. This package surfaces store errors to the middleware `next(error)`.
+
+## Examples
+
+- [`examples/plain-node`](examples/plain-node/index.js)
+- [`examples/express`](examples/express/index.js)
+- [`examples/redis`](examples/redis/index.js)
+
+## TypeScript
+
+Types are included through `src/index.d.ts`.
+
+```ts
+import { createRateLimiter, RedisStore, type RateLimitResult } from 'portable-rate-limit';
+```
+
 ## Test
 
 ```bash
 npm test
 ```
 
-## Publish to npm
+CI runs the test suite on Node.js 18, 20, and 22.
 
-1. Create an npm account at `https://www.npmjs.com/signup`.
-2. Choose a unique package name in `package.json`. Search npm first because package names must be unique.
-3. Log in:
+## Publish Plan
+
+1. Confirm the package name is available:
+
+```bash
+npm view portable-rate-limit name
+```
+
+2. Log in and run the release checks:
 
 ```bash
 npm login
-```
-
-4. Run tests:
-
-```bash
 npm test
-```
-
-5. Preview the package contents:
-
-```bash
 npm pack --dry-run
 ```
 
-6. Publish:
+3. Publish:
 
 ```bash
 npm publish --access public
@@ -135,5 +224,3 @@ For later updates, change the version and publish again:
 npm version patch
 npm publish --access public
 ```
-
-Use `minor` for new features and `major` for breaking changes.

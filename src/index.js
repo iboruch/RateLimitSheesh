@@ -3,6 +3,59 @@
 const DEFAULT_LIMIT = 60;
 const DEFAULT_WINDOW_MS = 60_000;
 const DEFAULT_MESSAGE = 'Too many requests, please try again later.';
+const REDIS_STORE_PREFIX = 'portable-rate-limit:';
+
+const REDIS_CONSUME_SCRIPT = `
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+local windowMs = tonumber(ARGV[3])
+local cost = tonumber(ARGV[4])
+local ttlMs = tonumber(ARGV[5])
+
+local tokens = limit
+local updatedAt = now
+local raw = redis.call('GET', key)
+
+if raw then
+  local ok, bucket = pcall(cjson.decode, raw)
+
+  if ok and bucket and tonumber(bucket.expiresAt) and tonumber(bucket.expiresAt) > now then
+    tokens = tonumber(bucket.tokens) or limit
+    updatedAt = tonumber(bucket.updatedAt) or now
+  end
+end
+
+local refillPerMs = limit / windowMs
+local elapsedMs = math.max(0, now - updatedAt)
+tokens = math.min(limit, tokens + elapsedMs * refillPerMs)
+
+local allowed = tokens >= cost
+local retryAfterMs = 0
+
+if allowed then
+  tokens = tokens - cost
+else
+  retryAfterMs = math.ceil((cost - tokens) / refillPerMs)
+end
+
+local resetAt = now + math.ceil((limit - tokens) / refillPerMs)
+local expiresAt = now + ttlMs
+
+redis.call('SET', key, cjson.encode({
+  tokens = tokens,
+  updatedAt = now,
+  expiresAt = expiresAt
+}), 'PX', ttlMs)
+
+return {
+  allowed and 1 or 0,
+  tostring(tokens),
+  tostring(retryAfterMs),
+  tostring(resetAt),
+  tostring(expiresAt)
+}
+`;
 
 class MemoryStore {
   constructor({ cleanupIntervalMs = 60_000, now = Date.now } = {}) {
@@ -29,6 +82,13 @@ class MemoryStore {
     this.buckets.delete(key);
   }
 
+  async consume(key, { cost, limit, windowMs, now }) {
+    const bucket = consumeBucket(this.buckets.get(key), { cost, limit, windowMs, now });
+
+    this.buckets.set(key, bucket.bucket);
+    return bucket.result;
+  }
+
   cleanup() {
     const now = this.now();
 
@@ -43,6 +103,91 @@ class MemoryStore {
     if (this.cleanupTimer) {
       clearInterval(this.cleanupTimer);
       this.cleanupTimer = undefined;
+    }
+  }
+}
+
+class RedisStore {
+  constructor({ client, prefix = REDIS_STORE_PREFIX, now = Date.now } = {}) {
+    if (!client) {
+      throw new TypeError('RedisStore requires a Redis client');
+    }
+
+    this.client = client;
+    this.prefix = prefix;
+    this.now = now;
+  }
+
+  async get(key) {
+    const raw = await this.client.get(this.redisKey(key));
+
+    if (!raw) {
+      return undefined;
+    }
+
+    return JSON.parse(raw);
+  }
+
+  async set(key, bucket) {
+    const ttlMs = Math.max(1, bucket.expiresAt - this.now());
+    await this.callSet(this.redisKey(key), JSON.stringify(bucket), ttlMs);
+  }
+
+  async delete(key) {
+    await this.client.del(this.redisKey(key));
+  }
+
+  async consume(key, { cost, limit, windowMs, now }) {
+    const ttlMs = windowMs + Math.ceil(windowMs * 0.1);
+    const response = await this.callEval(REDIS_CONSUME_SCRIPT, [this.redisKey(key)], [
+      String(now),
+      String(limit),
+      String(windowMs),
+      String(cost),
+      String(ttlMs)
+    ]);
+
+    const [allowed, tokens, retryAfterMs, resetAtMs, expiresAt] = response;
+
+    return {
+      allowed: Number(allowed) === 1,
+      tokens: Number(tokens),
+      remaining: Math.max(0, Math.floor(Number(tokens))),
+      retryAfterMs: Number(retryAfterMs),
+      resetAt: new Date(Number(resetAtMs)),
+      bucket: {
+        tokens: Number(tokens),
+        updatedAt: now,
+        expiresAt: Number(expiresAt)
+      }
+    };
+  }
+
+  redisKey(key) {
+    return `${this.prefix}${key}`;
+  }
+
+  async callSet(key, value, ttlMs) {
+    try {
+      await this.client.set(key, value, { PX: ttlMs });
+    } catch (error) {
+      if (!isUnsupportedCommandShape(error)) {
+        throw error;
+      }
+
+      await this.client.set(key, value, 'PX', ttlMs);
+    }
+  }
+
+  async callEval(script, keys, args) {
+    try {
+      return await this.client.eval(script, { keys, arguments: args });
+    } catch (error) {
+      if (!isUnsupportedCommandShape(error)) {
+        throw error;
+      }
+
+      return this.client.eval(script, keys.length, ...keys, ...args);
     }
   }
 }
@@ -71,32 +216,19 @@ function createRateLimiter(options = {}) {
     const cost = positiveNumber(input.cost, 1, 'cost');
     const key = await keyGenerator(input);
     const checkedAt = now();
-    const refillPerMs = limit / windowMs;
-    const existing = await store.get(key);
-    const bucket = normalizeBucket(existing, limit, checkedAt, windowMs);
-    const elapsedMs = Math.max(0, checkedAt - bucket.updatedAt);
-    const tokens = Math.min(limit, bucket.tokens + elapsedMs * refillPerMs);
-    const allowed = tokens >= cost;
-    const nextTokens = allowed ? tokens - cost : tokens;
-    const retryAfterMs = allowed ? 0 : Math.ceil((cost - tokens) / refillPerMs);
-    const resetAtMs = checkedAt + Math.ceil((limit - nextTokens) / refillPerMs);
 
-    await store.set(key, {
-      tokens: nextTokens,
-      updatedAt: checkedAt,
-      expiresAt: checkedAt + windowMs + Math.ceil(windowMs * 0.1)
-    });
+    const consumed = typeof store.consume === 'function'
+      ? await store.consume(key, { cost, limit, windowMs, now: checkedAt })
+      : await consumeWithStore(store, key, { cost, limit, windowMs, now: checkedAt });
 
     const result = {
-      allowed,
+      ...consumed,
       key,
       limit,
-      remaining: Math.max(0, Math.floor(nextTokens)),
-      resetAt: new Date(resetAtMs),
-      retryAfterMs
+      remaining: consumed.remaining
     };
 
-    if (!allowed && onLimit) {
+    if (!result.allowed && onLimit) {
       await onLimit(input, result);
     }
 
@@ -113,6 +245,42 @@ function createRateLimiter(options = {}) {
       skip,
       now
     })
+  };
+}
+
+async function consumeWithStore(store, key, options) {
+  const existing = await store.get(key);
+  const consumed = consumeBucket(existing, options);
+
+  await store.set(key, consumed.bucket);
+  return consumed.result;
+}
+
+function consumeBucket(existing, { cost, limit, windowMs, now }) {
+  const refillPerMs = limit / windowMs;
+  const bucket = normalizeBucket(existing, limit, now, windowMs);
+  const elapsedMs = Math.max(0, now - bucket.updatedAt);
+  const tokens = Math.min(limit, bucket.tokens + elapsedMs * refillPerMs);
+  const allowed = tokens >= cost;
+  const nextTokens = allowed ? tokens - cost : tokens;
+  const retryAfterMs = allowed ? 0 : Math.ceil((cost - tokens) / refillPerMs);
+  const resetAtMs = now + Math.ceil((limit - nextTokens) / refillPerMs);
+  const nextBucket = {
+    tokens: nextTokens,
+    updatedAt: now,
+    expiresAt: now + windowMs + Math.ceil(windowMs * 0.1)
+  };
+
+  return {
+    bucket: nextBucket,
+    result: {
+      allowed,
+      tokens: nextTokens,
+      remaining: Math.max(0, Math.floor(nextTokens)),
+      resetAt: new Date(resetAtMs),
+      retryAfterMs,
+      bucket: nextBucket
+    }
   };
 }
 
@@ -198,8 +366,15 @@ function positiveNumber(value, fallback, name) {
   return number;
 }
 
+function isUnsupportedCommandShape(error) {
+  return error instanceof TypeError ||
+    error?.message?.includes('Invalid argument') ||
+    error?.message?.includes('ERR wrong number of arguments');
+}
+
 module.exports = {
   MemoryStore,
+  RedisStore,
   createRateLimiter,
   expressRateLimit
 };
