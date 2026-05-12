@@ -4,7 +4,19 @@
 [![npm version](https://img.shields.io/npm/v/portable-rate-limit.svg)](https://www.npmjs.com/package/portable-rate-limit)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A small Node.js token-bucket rate limiter with a portable core, Express middleware, TypeScript types, an in-memory store, and an atomic Redis store for multi-instance deployments.
+A lightweight Node.js token-bucket rate limiter with a portable core API, Express middleware, TypeScript definitions, an in-memory store, and an atomic Redis store for multi-instance deployments.
+
+## Features
+
+- Portable `check()` API for any Node.js application
+- Express-style middleware
+- In-memory token bucket store for single-process apps
+- Atomic Redis-backed store for distributed deployments
+- TypeScript definitions through `index.d.ts`
+- Standard rate limit headers
+- Custom store interface for other persistence backends
+- Support for weighted requests through `cost`
+- Test suite running on Node.js 18, 20 and 22
 
 ## Install
 
@@ -20,7 +32,11 @@ npm install redis
 
 ## TypeScript support
 
-This package includes basic TypeScript definitions for the public API, including:
+`portable-rate-limit` is implemented in dependency-free JavaScript and ships with TypeScript definitions for the public API.
+
+This keeps the runtime lightweight while still providing editor support and safer integration in TypeScript projects.
+
+Typed API coverage includes:
 
 - `createRateLimiter()`
 - `expressRateLimit()`
@@ -29,10 +45,12 @@ This package includes basic TypeScript definitions for the public API, including
 - custom store interface
 - `RedisStore`
 
-The implementation is currently dependency-free JavaScript, with type definitions provided through `index.d.ts` for better editor support and safer integration in TypeScript projects.
-
 ```ts
-import { createRateLimiter, RedisStore, type RateLimitResult } from 'portable-rate-limit';
+import {
+  createRateLimiter,
+  RedisStore,
+  type RateLimitResult
+} from 'portable-rate-limit';
 ```
 
 ## Quick Start
@@ -56,7 +74,7 @@ async function handleLogin(userId) {
 }
 ```
 
-## Express
+## Express Middleware
 
 ```js
 const express = require('express');
@@ -73,9 +91,11 @@ app.use(expressRateLimit({
 app.get('/', (req, res) => {
   res.json({ ok: true });
 });
+
+app.listen(3000);
 ```
 
-When a request is blocked, the middleware returns HTTP `429` and sets:
+When a request is blocked, the middleware returns HTTP `429` and sets the following headers:
 
 - `X-RateLimit-Limit`
 - `X-RateLimit-Remaining`
@@ -84,7 +104,7 @@ When a request is blocked, the middleware returns HTTP `429` and sets:
 
 ## Redis Store
 
-Use `RedisStore` when you run more than one Node.js process, more than one server, containers with horizontal scaling, or serverless functions sharing the same quota.
+Use `RedisStore` when your application runs across multiple Node.js processes, servers, containers, pods, or serverless instances that need to share the same rate limit state.
 
 ```js
 const express = require('express');
@@ -113,7 +133,7 @@ async function main() {
 main().catch(console.error);
 ```
 
-`RedisStore` uses a Lua `EVAL` script for token consumption. That keeps the read, refill, decrement, write, and TTL update atomic, so concurrent requests from different app instances do not overwrite each other.
+`RedisStore` uses a Lua `EVAL` script for token consumption. This keeps the read, refill, decrement, write and TTL update atomic, so concurrent requests from different application instances cannot overwrite each other.
 
 The store supports the common command shapes used by `redis` and `ioredis`:
 
@@ -122,13 +142,13 @@ The store supports the common command shapes used by `redis` and `ioredis`:
 
 ## Architecture
 
-The public API has three layers:
+The public API is split into three layers:
 
-- `createRateLimiter()` is the portable core. It accepts plain inputs such as `{ key }` or framework objects such as `{ req, res }`.
-- `expressRateLimit()` adapts the core to Express-style middleware and response headers.
-- Stores isolate persistence. `MemoryStore` is local to one process. `RedisStore` is shared and atomic. Custom stores can implement `get/set`, or `consume()` for atomic backends.
+- `createRateLimiter()` is the portable core. It accepts plain inputs such as `{ key }` or framework-oriented inputs such as `{ req, res }`.
+- `expressRateLimit()` adapts the core to Express-style middleware and standard rate limit response headers.
+- Stores isolate persistence. `MemoryStore` is local to one process. `RedisStore` is shared and atomic. Custom stores can implement `get` / `set`, or `consume()` for atomic backends.
 
-The algorithm is a token bucket:
+The algorithm is based on a token bucket:
 
 - `limit` is the bucket size.
 - `windowMs` is the time needed to fully refill the bucket.
@@ -149,18 +169,48 @@ createRateLimiter({
 });
 ```
 
+### `limit`
+
+Maximum number of tokens available in the bucket.
+
+### `windowMs`
+
+Time in milliseconds required to fully refill the bucket.
+
+### `keyGenerator`
+
+Function used to generate a rate limit key. Useful for IP-based, user-based, account-based or API-key-based limits.
+
+### `skip`
+
+Optional function for bypassing rate limiting for selected requests.
+
+### `onLimit`
+
+Optional callback called when a request is blocked.
+
+### `store`
+
+Persistence layer. Defaults to an in-memory store.
+
+### `now`
+
+Optional time provider, useful for tests.
+
 ## Custom Store Interface
 
-Simple stores can implement `get` and `set`:
+Simple stores can implement `get`, `set` and optionally `delete`:
 
 ```js
 const store = {
   async get(key) {
     return bucket;
   },
+
   async set(key, bucket) {
     // bucket = { tokens, updatedAt, expiresAt }
   },
+
   async delete(key) {}
 };
 ```
@@ -187,13 +237,16 @@ The default in-memory store is intended for single-process Node.js applications,
 
 For horizontally scaled APIs, serverless deployments or multiple Node.js instances, use a shared store such as Redis, Valkey or a database-backed implementation. This keeps rate limit state consistent across all running instances.
 
-- Use `MemoryStore` only for one process. It does not share state across workers, pods, containers, or serverless instances.
-- Use `RedisStore` for distributed rate limiting. Keep Redis close to the app region to avoid adding latency to every request.
-- Choose stable keys. For auth endpoints, prefer user ID, account ID, API key, or a normalized IP fallback.
+Recommendations:
+
+- Use `MemoryStore` only for one process. It does not share state across workers, pods, containers or serverless instances.
+- Use `RedisStore` for distributed rate limiting.
+- Keep Redis close to the application region to avoid adding latency to every request.
+- Choose stable keys. For authenticated endpoints, prefer user ID, account ID, API key or a normalized IP fallback.
 - If your app is behind a proxy, configure Express `trust proxy` before using `req.ip`.
-- Use route-specific limiters for sensitive flows such as login, password reset, checkout, webhooks, or expensive API endpoints.
-- Use `cost` for endpoints with different weights, for example bulk operations or AI/API calls.
-- Decide fail-open vs fail-closed behavior at the app boundary if Redis is unavailable. This package surfaces store errors to the middleware `next(error)`.
+- Use route-specific limiters for sensitive flows such as login, password reset, checkout, webhooks or expensive API endpoints.
+- Use `cost` for endpoints with different weights, such as bulk operations or AI/API calls.
+- Decide fail-open vs fail-closed behavior at the application boundary if Redis is unavailable. This package surfaces store errors to the Express middleware through `next(error)`.
 
 ## Examples
 
@@ -210,4 +263,8 @@ npm test
 npm pack --dry-run
 ```
 
-CI runs the test suite on Node.js 18, 20, and 22.
+CI runs the test suite on Node.js 18, 20 and 22.
+
+## License
+
+MIT
