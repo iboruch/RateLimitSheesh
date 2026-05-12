@@ -18,6 +18,23 @@ For Redis-backed rate limiting, install a Redis client in your application:
 npm install redis
 ```
 
+## TypeScript Support
+
+This package includes basic TypeScript definitions for the public API, including:
+
+- `createRateLimiter()`
+- `expressRateLimit()`
+- rate limit result types
+- limiter options
+- custom store interface
+- `RedisStore`
+
+The implementation is currently dependency-free JavaScript, with type definitions provided through `index.d.ts` for better editor support and safer integration in TypeScript projects.
+
+```ts
+import { createRateLimiter, RedisStore, type RateLimitResult } from 'portable-rate-limit';
+```
+
 ## Quick Start
 
 ```js
@@ -184,14 +201,6 @@ For horizontally scaled APIs, serverless deployments or multiple Node.js instanc
 - [`examples/express`](examples/express/index.js)
 - [`examples/redis-store.js`](examples/redis-store.js)
 - [`examples/redis`](examples/redis/index.js)
-
-## TypeScript
-
-Types are included through `index.d.ts`.
-
-```ts
-import { createRateLimiter, RedisStore, type RateLimitResult } from 'portable-rate-limit';
-```
 
 ## Test
 
