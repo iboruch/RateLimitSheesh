@@ -18,7 +18,7 @@ For Redis-backed rate limiting, install a Redis client in your application:
 npm install redis
 ```
 
-## TypeScript Support
+## TypeScript support
 
 This package includes basic TypeScript definitions for the public API, including:
 
@@ -202,10 +202,12 @@ For horizontally scaled APIs, serverless deployments or multiple Node.js instanc
 - [`examples/redis-store.js`](examples/redis-store.js)
 - [`examples/redis`](examples/redis/index.js)
 
-## Test
+## Development
 
 ```bash
+npm install
 npm test
+npm pack --dry-run
 ```
 
 CI runs the test suite on Node.js 18, 20, and 22.
