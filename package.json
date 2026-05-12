@@ -3,14 +3,15 @@
   "version": "0.1.0",
   "description": "A dependency-free Node.js rate limiter with a portable core and Express middleware.",
   "main": "src/index.js",
-  "types": "src/index.d.ts",
+  "types": "index.d.ts",
   "exports": {
     ".": {
-      "types": "./src/index.d.ts",
+      "types": "./index.d.ts",
       "require": "./src/index.js"
     }
   },
   "files": [
+    "index.d.ts",
     "src",
     "examples",
     "README.md",

@@ -166,6 +166,10 @@ const store = {
 
 ## Production Notes
 
+The default in-memory store is intended for single-process Node.js applications, local tools and simple services.
+
+For horizontally scaled APIs, serverless deployments or multiple Node.js instances, use a shared store such as Redis, Valkey or a database-backed implementation. This keeps rate limit state consistent across all running instances.
+
 - Use `MemoryStore` only for one process. It does not share state across workers, pods, containers, or serverless instances.
 - Use `RedisStore` for distributed rate limiting. Keep Redis close to the app region to avoid adding latency to every request.
 - Choose stable keys. For auth endpoints, prefer user ID, account ID, API key, or a normalized IP fallback.
@@ -178,11 +182,12 @@ const store = {
 
 - [`examples/plain-node`](examples/plain-node/index.js)
 - [`examples/express`](examples/express/index.js)
+- [`examples/redis-store.js`](examples/redis-store.js)
 - [`examples/redis`](examples/redis/index.js)
 
 ## TypeScript
 
-Types are included through `src/index.d.ts`.
+Types are included through `index.d.ts`.
 
 ```ts
 import { createRateLimiter, RedisStore, type RateLimitResult } from 'portable-rate-limit';
@@ -195,32 +200,3 @@ npm test
 ```
 
 CI runs the test suite on Node.js 18, 20, and 22.
-
-## Publish Plan
-
-1. Confirm the package name is available:
-
-```bash
-npm view portable-rate-limit name
-```
-
-2. Log in and run the release checks:
-
-```bash
-npm login
-npm test
-npm pack --dry-run
-```
-
-3. Publish:
-
-```bash
-npm publish --access public
-```
-
-For later updates, change the version and publish again:
-
-```bash
-npm version patch
-npm publish --access public
-```
