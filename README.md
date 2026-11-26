@@ -16,7 +16,8 @@ A lightweight Node.js token-bucket rate limiter with a portable core API, Expres
 - Standard rate limit headers
 - Custom store interface for other persistence backends
 - Support for weighted requests through `cost`
-- Test suite running on Node.js 18, 20 and 22
+- Works from CommonJS (`require`) and ES modules (`import`)
+- Tested in CI against a real Redis with both `redis` (node-redis) and `ioredis`, on Node.js 18, 20 and 22
 
 ## Install
 
@@ -135,7 +136,7 @@ main().catch(console.error);
 
 `RedisStore` uses a Lua `EVAL` script for token consumption. This keeps the read, refill, decrement, write and TTL update atomic, so concurrent requests from different application instances cannot overwrite each other.
 
-The store supports the common command shapes used by `redis` and `ioredis`:
+The store works with both common clients, and detects which one it was given (ioredis is recognised by `defineCommand`):
 
 - `client.eval(script, { keys, arguments })`
 - `client.eval(script, numKeys, ...keys, ...args)`
@@ -247,6 +248,8 @@ Recommendations:
 - Use route-specific limiters for sensitive flows such as login, password reset, checkout, webhooks or expensive API endpoints.
 - Use `cost` for endpoints with different weights, such as bulk operations or AI/API calls.
 - Decide fail-open vs fail-closed behavior at the application boundary if Redis is unavailable. This package surfaces store errors to the Express middleware through `next(error)`.
+- A request whose `cost` is larger than `limit` could never be allowed, so `check()` throws a `RangeError` instead of returning a 429 the client would retry forever.
+- The Redis script uses the timestamp of the app instance making the call. Keep instance clocks in sync (NTP); large clock skew between instances makes refill slightly uneven.
 
 ## Examples
 
@@ -259,11 +262,12 @@ Recommendations:
 
 ```bash
 npm install
-npm test
+npm test                                        # unit tests + ESM import test
+REDIS_URL=redis://localhost:6379 npm test       # also runs the real-Redis tests (node-redis and ioredis)
 npm pack --dry-run
 ```
 
-CI runs the test suite on Node.js 18, 20 and 22.
+CI runs everything on Node.js 18, 20 and 22 with a Redis 7 service container. The real-Redis test includes a burst of 50 concurrent requests against a limit of 10 and checks that exactly 10 are allowed.
 
 ## License
 

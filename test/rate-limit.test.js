@@ -239,3 +239,63 @@ function createResponse() {
     }
   };
 }
+
+test('RedisStore calls ioredis positionally without a failed first attempt', async () => {
+  // Real ioredis does not throw a TypeError for an options object: Redis replies
+  // "ERR value is not an integer or out of range". Mimic that, and detect the client up front.
+  const calls = [];
+  const client = {
+    defineCommand() {},
+    async get() {
+      return null;
+    },
+    async set(...args) {
+      calls.push(['set', ...args]);
+      if (typeof args[2] === 'object') throw new Error('ERR syntax error');
+    },
+    async del() {},
+    async eval(script, numKeys, ...args) {
+      calls.push(['eval', numKeys, ...args]);
+      if (typeof numKeys !== 'number') throw new Error('ERR value is not an integer or out of range');
+      return [1, '1', '0', '1500', '2100'];
+    }
+  };
+  const store = new RedisStore({ client, now: () => 0 });
+
+  const result = await store.consume('k', { cost: 1, limit: 2, windowMs: 1_000, now: 1_000 });
+  await store.set('k', { tokens: 1, updatedAt: 0, expiresAt: 5_000 });
+
+  assert.equal(result.allowed, true);
+  assert.deepEqual(calls.map((c) => c[0]), ['eval', 'set']);
+  assert.equal(calls[0][1], 1);
+  assert.deepEqual(calls[1].slice(3), ['PX', 5_000]);
+});
+
+test('RedisStore falls back to positional arguments when Redis rejects an options object', async () => {
+  const calls = [];
+  const client = {
+    async get() {
+      return null;
+    },
+    async set() {},
+    async del() {},
+    async eval(script, numKeys, ...args) {
+      calls.push(numKeys);
+      if (typeof numKeys !== 'number') throw new Error('ERR value is not an integer or out of range');
+      return [1, '1', '0', '1500', '2100'];
+    }
+  };
+
+  const result = await new RedisStore({ client }).consume('k', { cost: 1, limit: 2, windowMs: 1_000, now: 1_000 });
+
+  assert.equal(result.allowed, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1], 1);
+});
+
+test('rejects a cost larger than the limit instead of returning an endless 429', async () => {
+  const limiter = createRateLimiter({ limit: 5, windowMs: 1_000 });
+
+  await assert.rejects(() => limiter.check({ key: 'bulk', cost: 6 }), RangeError);
+  assert.equal((await limiter.check({ key: 'bulk', cost: 5 })).allowed, true);
+});

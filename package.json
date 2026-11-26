@@ -1,13 +1,14 @@
 {
   "name": "portable-rate-limit",
-  "version": "0.1.0",
-  "description": "A dependency-free Node.js rate limiter with a portable core and Express middleware.",
+  "version": "1.0.0",
+  "description": "Dependency-free Node.js token-bucket rate limiter: portable core, Express middleware, and an atomic Redis store tested against node-redis and ioredis.",
   "main": "src/index.js",
   "types": "index.d.ts",
   "exports": {
     ".": {
       "types": "./index.d.ts",
-      "require": "./src/index.js"
+      "require": "./src/index.js",
+      "default": "./src/index.js"
     }
   },
   "files": [
@@ -19,14 +20,18 @@
   ],
   "scripts": {
     "pretest": "node -e \"const major = Number(process.versions.node.split('.')[0]); if (major < 18) { console.error('portable-rate-limit tests require Node.js 18 or newer'); process.exit(1); }\"",
-    "test": "node test/rate-limit.test.js"
+    "test": "node --test test/rate-limit.test.js test/esm.test.mjs test/redis.integration.test.js"
   },
   "keywords": [
     "rate-limit",
     "rate-limiter",
     "express",
     "middleware",
-    "throttle"
+    "throttle",
+    "redis",
+    "ioredis",
+    "token-bucket",
+    "distributed"
   ],
   "author": "iboruch",
   "license": "MIT",
@@ -40,5 +45,9 @@
   "homepage": "https://github.com/iboruch/portable-rate-limit#readme",
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "ioredis": "^5.4.0",
+    "redis": "^4.7.0"
   }
 }

@@ -168,6 +168,11 @@ class RedisStore {
   }
 
   async callSet(key, value, ttlMs) {
+    if (isPositionalClient(this.client)) {
+      await this.client.set(key, value, 'PX', ttlMs);
+      return;
+    }
+
     try {
       await this.client.set(key, value, { PX: ttlMs });
     } catch (error) {
@@ -180,6 +185,10 @@ class RedisStore {
   }
 
   async callEval(script, keys, args) {
+    if (isPositionalClient(this.client)) {
+      return this.client.eval(script, keys.length, ...keys, ...args);
+    }
+
     try {
       return await this.client.eval(script, { keys, arguments: args });
     } catch (error) {
@@ -214,6 +223,11 @@ function createRateLimiter(options = {}) {
     }
 
     const cost = positiveNumber(input.cost, 1, 'cost');
+
+    if (cost > limit) {
+      // Such a request can never be allowed; a 429 with a Retry-After would send the client into an endless retry loop.
+      throw new RangeError(`cost (${cost}) exceeds limit (${limit}); this request could never be allowed`);
+    }
     const key = await keyGenerator(input);
     const checkedAt = now();
 
@@ -366,10 +380,22 @@ function positiveNumber(value, fallback, name) {
   return number;
 }
 
+/**
+ * ioredis (and clients modelled on it) take positional arguments: eval(script, numKeys, ...keys, ...args)
+ * and set(key, value, 'PX', ttl). node-redis v4+ takes option objects. Passing an options object to ioredis
+ * does not throw a TypeError; Redis itself rejects it ("ERR value is not an integer"), so detect up front.
+ */
+function isPositionalClient(client) {
+  return typeof client.defineCommand === 'function' ||
+    (typeof client.evalsha === 'function' && typeof client.isOpen === 'undefined' && typeof client.sendCommand !== 'function');
+}
+
 function isUnsupportedCommandShape(error) {
   return error instanceof TypeError ||
     error?.message?.includes('Invalid argument') ||
-    error?.message?.includes('ERR wrong number of arguments');
+    error?.message?.includes('ERR wrong number of arguments') ||
+    error?.message?.includes('ERR value is not an integer') ||
+    error?.message?.includes('ERR syntax error');
 }
 
 module.exports = {
